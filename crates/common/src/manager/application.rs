@@ -45,6 +45,10 @@ const INDEX_PAGE: &str = "index.html";
 const BASE_HREF: &str = "<base href=\"/\"";
 const OAUTH_CLIENT_ID: &str = "<meta name=\"oauth-client-id\" content=\"\"";
 const OAUTH_SCOPES: &str = "<meta name=\"oauth-scopes\" content=\"\"";
+const HEAD_CLOSE: &str = "</head>";
+// Browser translation can mutate the DOM behind React and cause removeChild errors.
+const NOTRANSLATE_MARKER: &str = "name=\"google\" content=\"notranslate\"";
+const NOTRANSLATE_META: &str = "  <meta name=\"google\" content=\"notranslate\" />\n";
 const APP_MANIFEST: &str = "stalwart-app.json";
 const MAX_APP_MANIFEST_SIZE: u64 = 4 * 1024;
 
@@ -59,6 +63,7 @@ struct AppManifest<'x> {
 enum IndexEdit<'x> {
     BaseHref(&'x str),
     Meta(&'x str),
+    NoTranslateMeta,
 }
 
 #[derive(Default, Clone)]
@@ -783,11 +788,18 @@ fn index_pages(index: &[u8], prefixes: &[String], meta: &IndexMeta) -> AHashMap<
 }
 
 fn rewrite_index(html: &str, prefix: &str, meta: &IndexMeta) -> Vec<u8> {
+    let no_translate_meta = if html.contains(NOTRANSLATE_MARKER) {
+        None
+    } else {
+        html.find(HEAD_CLOSE)
+            .map(|at| (at, 0, IndexEdit::NoTranslateMeta))
+    };
     let mut edits = [
         html.find(BASE_HREF)
             .map(|at| (at, BASE_HREF.len(), IndexEdit::BaseHref(prefix))),
         meta_edit(html, OAUTH_CLIENT_ID, meta.client_id.as_deref()),
         meta_edit(html, OAUTH_SCOPES, meta.scopes.as_deref()),
+        no_translate_meta,
     ];
 
     if edits.iter().all(Option::is_none) {
@@ -807,6 +819,7 @@ fn rewrite_index(html: &str, prefix: &str, meta: &IndexMeta) -> Vec<u8> {
                 out.push_str("/\"");
             }
             IndexEdit::Meta(tag) => out.push_str(tag),
+            IndexEdit::NoTranslateMeta => out.push_str(NOTRANSLATE_META),
         }
         pos = at + len;
     }
